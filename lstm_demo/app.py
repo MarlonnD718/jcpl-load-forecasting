@@ -64,7 +64,7 @@ with tab_over:
     pick = st.multiselect("Models to show", list(MODELS), default=["baseline", "multivariate_scenario", "recent_load_scenario"], format_func=MODELS.get)
     if pick:
         view = S[pick].rename(columns=MODELS)
-        st.dataframe(view.round(1).style.background_gradient(cmap="RdYlGn_r", axis=None), use_container_width=True)
+        st.dataframe(view.round(1).style.background_gradient(cmap="RdYlGn_r", axis=None).format("{:.1f}"), use_container_width=True)
         st.bar_chart(view)
     best = S.drop(columns=["baseline"]).min(axis=1)
     beat = int((best < S["baseline"]).sum())
