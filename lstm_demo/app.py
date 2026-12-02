@@ -27,7 +27,7 @@ SUMMARY_COL = {"baseline": "baseline", "weather_scenario": "weather_scenario", "
 
 st.set_page_config(page_title="JCP&L LSTM forecast results", layout="wide")
 st.title("JCP&L hourly load: how well did the forecasts do?")
-st.caption("Three LSTM neural networks, trained on NCSA Delta (100 epochs), tested on May 2024 (744 hours) for 11 customer groups.")
+st.caption("Three LSTM neural networks, trained on NCSA Delta (100 epochs), tested on one 744-hour month per class (May 2024 for nine classes, December 2024 for CIEP and RSCP).")
 
 
 @st.cache_data
@@ -99,7 +99,7 @@ with tab_class:
     cols = (["actual"] + ([ "baseline"] if show_base else []) + models)
     names = {"actual": "Actual", **MODELS}
     with t1:
-        st.caption("May 2024, Eastern time. The 'Actual' line is what really happened.")
+        st.caption(f"Test month: {d.index[len(d)//2].strftime('%B %Y')}, Eastern time. The 'Actual' line is what really happened.")
         st.line_chart(d[cols].rename(columns=names))
     with t2:
         days = sorted(d.index.normalize().unique())
@@ -136,7 +136,7 @@ with tab_class:
             columns={"model": "Model", "actual_month_peak": "Actual peak (MW)", "forecast_month_peak": "Forecast peak (MW)",
                      "wape_pct": "Peak-hour miss (%)", "signed_bias": "Lean (MW, negative = too low)"}).round(1),
             use_container_width=True, hide_index=True)
-    st.download_button("Download hourly predictions (CSV)", d.round(2).to_csv().encode(), file_name=f"{cls}_may2024_predictions.csv")
+    st.download_button("Download hourly predictions (CSV)", d.round(2).to_csv().encode(), file_name=f"{cls}_test_month_predictions.csv")
 
 with tab_help:
     st.markdown("""
@@ -152,5 +152,5 @@ with tab_help:
 
 **Peak hours:** the busiest 10% of hours. They matter most for planning.
 
-**Limits:** one month (May 2024), one training run per class, so treat small differences as noise.
+**Limits:** one test month per class (May 2024, or December 2024 for CIEP and RSCP), one training run per class, so treat small differences as noise.
 """)
