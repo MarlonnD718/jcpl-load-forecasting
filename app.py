@@ -12,7 +12,7 @@ from src import model as model_mod
 
 st.set_page_config(page_title="JCP&L Load Forecasting", layout="wide")
 st.title("JCP&L hourly load forecasting")
-st.caption("Predict hourly electricity load (MW) by rate class from weather and calendar features.")
+st.caption("Forecasting how much electricity each JCP&L customer group will use, hour by hour. Start on the first tab.")
 
 MODEL_LABELS = {"tree": "Decision tree (baseline)", "forest": "Random forest", "forest_tuned": "Random forest (tuned)", "gbm": "Gradient boosting"}
 
@@ -89,54 +89,101 @@ def month_metrics(actual, pred):
             "Peak bias (MW)": err[top].mean()}
 
 
+def rating(w):
+    return ("Excellent", "green") if w < 5 else ("Good", "green") if w < 10 else ("Fair", "orange") if w < 20 else ("Poor", "red")
+
+
 with tab_studio:
     fc = load_bundle()
     if fc is None:
         st.error("results/app_bundle/forecasts.csv.gz not found.")
     else:
-        st.caption("Pick a class and a month. Every forecast was made using only data from before that month. "
-                   "Use the what-if controls to see how a manual adjustment would have changed the error.")
+        with st.expander("New here? How to read this page", expanded=False):
+            st.markdown(
+                "- **What is being predicted:** how much electricity (in megawatts, MW) one group of JCP&L customers uses each hour.\n"
+                "- **Rate class:** the customer group, for example *Res* = homes and *GSC* = small commercial.\n"
+                "- **How the test works:** for each month we hide the real numbers, make a forecast from earlier data only, then compare it with what really happened.\n"
+                "- **Average miss (WAPE):** on average, how far off the forecast was, as a % of real load. 5% means a typical hour was within about 5%. Lower is better.\n"
+                "- **Peak hours:** the busiest 10% of hours. They matter most for planning, and they are the hardest to get right.")
         c1, c2, c3 = st.columns([1, 1, 2])
-        s_rate = c1.selectbox("Rate class", config.RATE_CLASSES, key="s_rate")
+        s_rate = c1.selectbox("Customer group (rate class)", config.RATE_CLASSES, key="s_rate",
+                              help="Res = residential. G* = commercial and industrial groups. Pick one to see its forecast.")
         sub = fc[fc["rate"] == s_rate].set_index("Date").sort_index()
         months = sorted(sub.index.strftime("%Y-%m").unique())
-        s_month = c2.select_slider("Forecast month", months, value=months[-1], key="s_month")
-        s_methods = c3.multiselect("Methods", list(BUNDLE_LABELS), default=["gbm_level", "base_recent4w"],
-                                   format_func=BUNDLE_LABELS.get, key="s_methods")
-        w1, w2, w3 = st.columns(3)
-        level = w1.slider("What-if: shift whole forecast (%)", -30, 30, 0, key="s_level")
-        peak_boost = w2.slider("What-if: boost peak hours (%)", 0, 40, 0, key="s_peak",
-                               help="Raises the forecast in hours where it is in its top 10% of that month.")
-        band = w3.checkbox("Show uncertainty band (from the previous months' errors)", value=True, key="s_band")
+        s_month = c2.select_slider("Month to forecast", months, value=months[-1], key="s_month")
+        s_methods = c3.multiselect("Forecasts to compare", list(BUNDLE_LABELS), default=["gbm_level", "base_longrun"],
+                                   format_func=BUNDLE_LABELS.get, key="s_methods",
+                                   help="The first one you pick is the main forecast used in the summary below.")
+        with st.expander("Optional: what-if controls and uncertainty band"):
+            w1, w2, w3 = st.columns(3)
+            level = w1.slider("Raise or lower the whole forecast (%)", -30, 30, 0, key="s_level")
+            peak_boost = w2.slider("Raise only the busiest hours (%)", 0, 40, 0, key="s_peak",
+                                   help="Raises the forecast in the busiest 10% of hours of the month.")
+            band = w3.checkbox("Show a likely range (from past errors)", value=True, key="s_band")
         cur = sub[sub.index.strftime("%Y-%m") == s_month]
         past = sub[sub.index.strftime("%Y-%m") < s_month]
         if not s_methods:
-            st.info("Choose at least one method.")
+            st.info("Choose at least one forecast to compare.")
         else:
-            chart = pd.DataFrame({"Actual": cur["actual"]})
-            rows = []
+            act = cur["actual"].astype(float)
+            chart = pd.DataFrame({"Actual": act})
+            rows, preds = [], {}
             for m in s_methods:
                 p = cur[m].astype(float) * (1 + level / 100)
                 p = p.where(p < p.quantile(0.9), p * (1 + peak_boost / 100))
                 chart[BUNDLE_LABELS[m]] = p
-                rows.append({"Method": BUNDLE_LABELS[m], **month_metrics(cur["actual"].astype(float), p)})
+                preds[m] = p
+                rows.append({"Forecast": BUNDLE_LABELS[m], **month_metrics(act, p)})
+            main = s_methods[0]
+            mm = rows[0]
+            word, color = rating(mm["WAPE %"])
+            st.subheader(f"{s_rate}, {s_month}")
+            msg = (f":{color}[**{word}**] The main forecast was off by **{mm['WAPE %']:.1f}%** on average, about **{mm['MAE (MW)']:.0f} MW** "
+                   f"in a typical hour (real load averaged {act.mean():.0f} MW). ")
+            pb = mm["Peak bias (MW)"]
+            if abs(pb) >= 0.03 * act[act >= act.quantile(0.9)].mean():
+                msg += (f"In the busiest hours it ran **{abs(pb):.0f} MW too {'low' if pb < 0 else 'high'}** on average"
+                        f"{', so it would have under-prepared for peaks' if pb < 0 else ', so it would have over-prepared'}. ")
+            else:
+                msg += "In the busiest hours it was close to the real level. "
+            if len(rows) > 1:
+                other = rows[1]
+                diff = other["WAPE %"] - mm["WAPE %"]
+                msg += (f"Compared with **{other['Forecast']}** ({other['WAPE %']:.1f}%), it was "
+                        f"{'**better** by' if diff > 0 else '**worse** by'} {abs(diff):.1f} points.")
+            st.markdown(msg)
             if band and len(past) > 24:
-                m0 = s_methods[0]
-                resid = (past["actual"] - past[m0]).astype(float)
+                resid = (past["actual"] - past[main]).astype(float)
                 q = resid.groupby(resid.index.hour).quantile([0.1, 0.9]).unstack()
                 h = cur.index.hour
-                base = chart[BUNDLE_LABELS[m0]]
-                chart["Low (10%)"] = base.values + q[0.1].reindex(h).values
-                chart["High (90%)"] = base.values + q[0.9].reindex(h).values
-            st.subheader(f"{s_rate}: {s_month}")
-            top = rows[0]
+                chart["Likely low"] = chart[BUNDLE_LABELS[main]].values + q[0.1].reindex(h).values
+                chart["Likely high"] = chart[BUNDLE_LABELS[main]].values + q[0.9].reindex(h).values
             k1, k2, k3, k4 = st.columns(4)
-            k1.metric("WAPE", f"{top['WAPE %']:.1f}%")
-            k2.metric("Peak-hour WAPE", f"{top['Peak WAPE %']:.1f}%")
-            k3.metric("Average error", f"{top['MAE (MW)']:.1f} MW")
-            k4.metric("Peak bias", f"{top['Peak bias (MW)']:.0f} MW", help="Negative means the forecast was too low at peak.")
-            st.line_chart(chart)
-            st.dataframe(pd.DataFrame(rows).set_index("Method").round(1), use_container_width=True)
+            k1.metric("Average miss", f"{mm['WAPE %']:.1f}%", help="WAPE. Typical size of the error as a % of real load. Lower is better.")
+            k2.metric("Miss in busy hours", f"{mm['Peak WAPE %']:.1f}%", help="Same measure, only for the busiest 10% of hours.")
+            k3.metric("Typical error", f"{mm['MAE (MW)']:.1f} MW", help="Average size of the miss in megawatts.")
+            k4.metric("Busy-hour lean", f"{pb:+.0f} MW", help="Negative means the forecast was too low at peak. Positive means too high.")
+            t_all, t_day, t_miss = st.tabs(["Whole month", "A typical day", "Biggest misses"])
+            with t_all:
+                st.caption("The "Actual" line is what really happened. The other lines are the forecasts. The closer they sit to it, the better.")
+                st.line_chart(chart)
+            with t_day:
+                st.caption("Average load for each hour of the day across the month. Shows whether the forecast gets the daily shape (morning, evening peak) right.")
+                day = pd.DataFrame({"Actual": act.groupby(act.index.hour).mean()})
+                for m in s_methods:
+                    day[BUNDLE_LABELS[m]] = preds[m].groupby(preds[m].index.hour).mean()
+                day.index.name = "Hour of day (0 = midnight)"
+                st.line_chart(day)
+            with t_miss:
+                st.caption("The 8 hours where the main forecast was furthest from reality. Look for patterns, like heat waves or holidays.")
+                miss = pd.DataFrame({"Actual (MW)": act, "Forecast (MW)": preds[main]})
+                miss["Miss (MW)"] = miss["Forecast (MW)"] - miss["Actual (MW)"]
+                miss["Miss (%)"] = 100 * miss["Miss (MW)"] / miss["Actual (MW)"]
+                miss = miss.reindex(miss["Miss (MW)"].abs().sort_values(ascending=False).index).head(8)
+                miss.index = miss.index.strftime("%a %b %d, %I %p")
+                st.dataframe(miss.round(1), use_container_width=True)
+            with st.expander("Full numbers for each forecast"):
+                st.dataframe(pd.DataFrame(rows).set_index("Forecast").round(1), use_container_width=True)
             st.download_button("Download this forecast (CSV)", chart.round(1).to_csv().encode(),
                                file_name=f"forecast_{s_rate}_{s_month}.csv")
 
