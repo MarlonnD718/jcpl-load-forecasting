@@ -2,4 +2,7 @@ pandas>=2.0
 numpy
 scikit-learn
 openpyxl
+xlrd
+pyarrow
 matplotlib
+streamlit

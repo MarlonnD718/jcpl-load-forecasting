@@ -79,3 +79,16 @@ def load_date_categories(path: Path = config.DATE_CATS_FILE) -> pd.DataFrame:
     dc["Date"] = pd.to_datetime(dc["Date"])
     dc = dc.set_index("Date").sort_index()
     return dc.resample("h").ffill()
+
+
+def load_forecast_weather(path: Path = config.FORECAST_WEATHER_FILE) -> pd.DataFrame:
+    """Load archived day-ahead weather forecasts (see scripts/fetch_forecast_weather.py).
+
+    Same columns as load_weather(), but the values are what a forecaster would have
+    predicted 24 hours earlier, not what was measured.
+    """
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} not found. Run: python scripts/fetch_forecast_weather.py (needs internet)")
+    fc = pd.read_csv(path, parse_dates=["Date"]).set_index("Date").sort_index()
+    return fc[["temp_f", "dew_point_f", "humidity"]]

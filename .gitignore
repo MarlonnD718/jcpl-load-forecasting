@@ -16,3 +16,9 @@ venv/
 
 # OS
 .DS_Store
+
+# Fetched external data
+data/external/
+
+# Backtest predictions are large (tens of MB) - regenerate with python -m src.backtest
+results/*_predictions.csv.gz

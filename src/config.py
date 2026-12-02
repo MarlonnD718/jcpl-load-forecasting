@@ -21,3 +21,7 @@ COVID_END = "2021-06-30"
 
 # Out-of-sample evaluation horizons, in days
 HORIZONS_DAYS = (7, 15, 30)
+
+# Archived day-ahead weather forecast for the test window (made by scripts/fetch_forecast_weather.py).
+# Columns: Date, temp_f, dew_point_f, humidity. Gitignored - each teammate fetches it locally.
+FORECAST_WEATHER_FILE = Path(__file__).resolve().parent.parent / "data" / "external" / "newark_dayahead_forecast.csv"
